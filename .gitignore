@@ -1,0 +1,11 @@
+build/
+out/
+vise-sdk/
+.vs/
+*.asi
+*.dll
+*.lib
+*.exp
+*.pdb
+*.log
+*.obj

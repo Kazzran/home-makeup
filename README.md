@@ -1,0 +1,43 @@
+# Home Makeup (VISE Plugin for GTA VI)
+
+A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.2.1`) that improves Lucia's home mirror and sink freshening-up experience without custom menus or save edits.
+
+## Features
+
+1. **Collected Makeup Magazines at Home (Native Submenu)**
+   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: your **default home styles** and a separate **Magazine Styles** submenu.
+   - Dynamically shows only the Makeup Magazine styles you have actually found/unlocked in-game — as you collect new magazines, they automatically appear at home.
+   - Grants magazine makeup styles the native Home Free acquire cost so they can be applied and removed at home at no cost while keeping Salon pricing untouched.
+
+2. **Sink "Freshen Up" Refreshes Makeup Instead of Removing It**
+   - In vanilla, using **Freshen up** at a sink washes off Lucia's makeup completely.
+   - With this plugin, freshening up at a sink washes off dirt, blood, sweat, and wetness normally while **preserving** Lucia's currently worn makeup (including its applied checkmark in the mirror) and **resetting smudged/degraded makeup back to freshly applied**.
+   - Manual removal (`F` / Remove Makeup in the mirror or at a salon) still works normally.
+
+## Requirements
+
+- **GTA VI** Xbox Series build `1.0.2.1` (e.g., via VODKA / LARP)
+- **VISE** `0.6.2+` (ABI `1.6`)
+
+## Installation
+
+1. Download `home-makeup.asi` from the [Releases](../../releases) page.
+2. Drop `home-makeup.asi` into your VISE `plugins/` folder.
+3. Launch the game — no configuration required.
+
+A small diagnostic log is written to `plugins/home-makeup.log` on launch. All runtime catalog and acquire-cost patches are cleanly restored on unload, and your save files are never modified.
+
+## Building from Source
+
+Requires **CMake 3.24+**, **MSVC (Visual Studio 2022 Build Tools)**, and the **VISE Developer SDK (`0.6.2+`)**.
+
+```powershell
+cmake -B build -DCMAKE_PREFIX_PATH="C:\path\to\vise-sdk"
+cmake --build build --config Release
+```
+
+The compiled plugin is written to `build/out/Release/home-makeup.asi`.
+
+## License
+
+[MIT](LICENSE)

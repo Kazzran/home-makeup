@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.24)
+project(HomeMakeup LANGUAGES C)
+
+find_package(VISE 0.1 CONFIG REQUIRED)
+
+add_library(home-makeup MODULE home_makeup.c)
+target_link_libraries(home-makeup PRIVATE vise::sdk)
+target_compile_features(home-makeup PRIVATE c_std_11)
+
+set_target_properties(home-makeup PROPERTIES
+    PREFIX ""
+    SUFFIX ".asi"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
+)
