@@ -38,6 +38,10 @@ cmake --build build --config Release
 
 The compiled plugin is written to `build/out/Release/home-makeup.asi`.
 
+## Credits
+
+Developed by **Kazzran** with reverse-engineering and implementation assistance from **Antigravity (Gemini)**.
+
 ## License
 
 [MIT](LICENSE)
