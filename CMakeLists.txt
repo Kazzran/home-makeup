@@ -13,3 +13,7 @@ set_target_properties(home-makeup PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
 )
+
+if(MSVC)
+    target_link_options(home-makeup PRIVATE $<$<CONFIG:Release>:/DEBUG:NONE>)
+endif()
