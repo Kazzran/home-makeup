@@ -1,5 +1,7 @@
 # Home Makeup (VISE Plugin for GTA VI)
 
+![Home Makeup](assets/thumbnail.jpg)
+
 A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.2.1`) that improves Lucia's home mirror and sink freshening-up experience without custom menus or save edits.
 
 ## Features
