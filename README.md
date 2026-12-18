@@ -7,11 +7,16 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 ## Features
 
 1. **Collected Makeup Magazines at Home (Native Submenu)**
-   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: your **default home styles** and a separate **Magazine Styles** submenu.
+   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: **Styles** and **Magazine Styles**.
    - Dynamically shows only the Makeup Magazine styles you have actually found/unlocked in-game — as you collect new magazines, they automatically appear at home.
    - Grants magazine makeup styles the native Home Free acquire cost so they can be applied and removed at home at no cost while keeping Salon pricing untouched.
 
-2. **Sink "Freshen Up" Refreshes Makeup Instead of Removing It**
+2. **Buy-Once, Keep-Forever Salon Styles *(New in v1.1.0)***
+   - Buying any of the 54 Salon makeup styles at a salon permanently unlocks it for free in Lucia's Home Mirror **Styles** submenu (stored in `plugins/home-makeup-unlocked.txt` — your save files are never modified).
+   - **Balanced Salon Pricing (configurable):** Unowned Salon styles cost **300%** of their base price at salons to reflect buying the look for keeps; once owned, having a stylist reapply it at a salon drops to a **50%** convenience fee.
+   - Configurable via auto-generated `plugins/home-makeup.ini` (`salon_styles = earned | all | off`, `salon_unlock_price_percent`, `salon_reapply_price_percent`).
+
+3. **Sink "Freshen Up" Refreshes Makeup Instead of Removing It**
    - In vanilla, using **Freshen up** at a sink washes off Lucia's makeup completely.
    - With this plugin, freshening up at a sink washes off dirt, blood, sweat, and wetness normally while **preserving** Lucia's currently worn makeup (including its applied checkmark in the mirror) and **resetting smudged/degraded makeup back to freshly applied**.
    - Manual removal (`F` / Remove Makeup in the mirror or at a salon) still works normally.

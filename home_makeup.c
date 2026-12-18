@@ -6,17 +6,21 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
- * Home Makeup (.asi) v1.0.0
+ * Home Makeup (.asi) v1.1.0
  *
  * 1. Converts Lucia's Home Mirror "Freshen Up -> Makeup" (catalog 0xF5244559,
  *    set 0x114C7BD5) into two native submenus matching the Salon:
- *      - Default Home Styles (0x77101E3F metadata + Home's 3 default styles)
- *      - Magazine Styles (0x6EA386E6, dynamically unlocked via UNLOCK_IS_UNLOCKED)
- * 2. Grants all Magazine Makeup items the native Home Free acquire cost
- *    (0x3B79583B) while keeping Salon pricing (0xC96FEC6B) intact.
+ *      - Styles (0x77101E3F metadata): Home's 3 default styles + any unlocked
+ *        Salon makeup styles (when salon_styles = earned or all).
+ *      - Magazine Styles (0x6EA386E6): dynamically unlocked via UNLOCK_IS_UNLOCKED.
+ * 2. Grants Magazine Styles and unlocked Salon Styles the native Home Free
+ *    acquire cost (0x3B79583B) while scaling Salon prices (0xC96FEC6B) in
+ *    earned mode (default: 300% to buy/unlock permanently, 50% convenience
+ *    fee to reapply an already-owned style at a salon).
  * 3. Intercepts sink "Freshen up" makeup removal across both the ped/outfit
  *    collection layer (0x02777040 / 0x03E8F170 / 0x03E8F110) and Lucia's
  *    inventory (0x0114A5A0 + 0x00DAAC10), preserving her worn makeup and
@@ -48,6 +52,26 @@ typedef struct cost_backup {
     uint16_t orig_count;
     uint16_t orig_cap;
 } cost_backup_t;
+
+typedef struct salon_item_info {
+    uint32_t hash;
+    uint8_t  catalog_entry[24];
+    uint8_t *cost_rec;
+    uint8_t *orig_costs;
+    uint16_t orig_count;
+    uint16_t orig_cap;
+    uint32_t base_price;
+    uint32_t curr_hash;
+    uint32_t cost_slot;
+    int      has_salon_cost;
+    int      owned;
+} salon_item_info_t;
+
+typedef enum salon_mode {
+    SALON_MODE_OFF    = 0,
+    SALON_MODE_EARNED = 1,
+    SALON_MODE_ALL    = 2
+} salon_mode_t;
 
 typedef void     (*native_handler_fn)(rage_native_ctx_t *ctx);
 typedef void     (*remove_single_item_fn)(void *inv_obj, uint32_t *out_tx_id, const void *req_desc, uint8_t flag);
@@ -86,6 +110,8 @@ typedef uint32_t (*get_perschar_time_fn)(uint32_t perschar_hash);
 #define SET_HOME_MAKEUP             0x114C7BD5u
 #define SET_SALON_MAKEUP_STYLES     0x77101E3Fu
 #define COST_TYPE_HOME_FREE         0x3B79583Bu
+#define COST_TYPE_SALON             0xC96FEC6Bu
+#define CURRENCY_CASH               0x7C407083u
 
 #define PERSCHAR_LUCIA              0xD058819Fu
 #define INV_ID_LUCIA                0xC0000002u
@@ -103,8 +129,11 @@ typedef uint32_t (*get_perschar_time_fn)(uint32_t perschar_hash);
 #define COST_DEF_STRIDE             48u
 #define PERSCHAR_REC_STRIDE         0x948u
 #define MAX_MAG_ITEMS               64u
+#define MAX_SALON_ITEMS             128u
+#define MAX_HOME_STYLE_ENTRIES      160u
 #define MAX_ALL_MAKEUP_ITEMS        1024u
 #define MAX_COSTS_PER_ITEM          8u
+#define MAX_COST_SLOTS              (MAX_MAG_ITEMS + MAX_SALON_ITEMS)
 #define MAX_HOME_CHILDREN           16u
 
 static const uint8_t EXP_PUSH3_SUB30[13] = {
@@ -139,6 +168,14 @@ static struct {
 
     CRITICAL_SECTION cs;
     FILE *log_file;
+    char  plugin_dir[MAX_PATH];
+    char  ini_path[MAX_PATH];
+    char  unlock_path[MAX_PATH];
+
+    /* Config (home-makeup.ini) */
+    salon_mode_t cfg_salon_mode;
+    uint32_t     cfg_unlock_pct;
+    uint32_t     cfg_reapply_pct;
 
     volatile LONG patched;
 
@@ -152,20 +189,32 @@ static struct {
     uint16_t          orig_home_entry_cap;
     item_set_node_t   home_default_node;
     item_set_node_t  *new_home_children[MAX_HOME_CHILDREN];
+    uint8_t           home_styles_buf[MAX_HOME_STYLE_ENTRIES * ENTRY_STRIDE];
+
+    /* Home Free cost template (0x3B79583B) */
+    uint8_t home_cost_def[COST_DEF_STRIDE];
+    int     has_home_cost_def;
 
     /* Magazine items (for Home Free acquire-cost patch) */
     item_set_node_t *mag_node;
     uint32_t         mag_count;
     uint32_t         mag_hashes[MAX_MAG_ITEMS];
 
-    /* Complete set of all makeup item hashes (home + salon + magazine) */
+    /* Salon items (for earned/all home unlock + price scaling) */
+    uint32_t          salon_count;
+    salon_item_info_t salon_items[MAX_SALON_ITEMS];
+    uint32_t          preloaded_unlock_count;
+    uint32_t          preloaded_unlocks[MAX_SALON_ITEMS];
+
+    /* Complete set of all makeup item hashes (home + salon + magazine + sub-layers) */
     uint32_t all_makeup_count;
     uint32_t all_makeup_hashes[MAX_ALL_MAKEUP_ITEMS];
 
-    /* AcquireCost backups for clean shutdown restore */
+    /* AcquireCost backups & private pools for clean shutdown restore */
     uint32_t      patched_cost_count;
-    cost_backup_t cost_backups[MAX_MAG_ITEMS];
-    uint8_t       cost_pools[MAX_MAG_ITEMS][MAX_COSTS_PER_ITEM * COST_DEF_STRIDE];
+    cost_backup_t cost_backups[MAX_COST_SLOTS];
+    uint8_t       cost_pools[MAX_COST_SLOTS][MAX_COSTS_PER_ITEM * COST_DEF_STRIDE];
+    uint32_t      curr_pools[MAX_SALON_ITEMS][2];
 
     volatile ULONGLONG block_fallback_until;
     volatile ULONGLONG mirror_menu_until;
@@ -187,22 +236,145 @@ static void log_line(const char *msg)
     fflush(g.log_file);
 }
 
-static void open_log_beside_asi(void)
+static void init_paths_and_log(void)
 {
     char path[MAX_PATH] = {0};
     HMODULE self = NULL;
     if (GetModuleHandleExA(
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            (LPCSTR)&open_log_beside_asi, &self)) {
+            (LPCSTR)&init_paths_and_log, &self)) {
         DWORD n = GetModuleFileNameA(self, path, MAX_PATH - 1);
         if (n > 0) {
             char *slash = strrchr(path, '\\');
             if (slash) {
-                strcpy_s(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "home-makeup.log");
-                g.log_file = fopen(path, "w");
+                *(slash + 1) = '\0';
+                strcpy_s(g.plugin_dir, sizeof(g.plugin_dir), path);
+                snprintf(g.ini_path, sizeof(g.ini_path), "%shome-makeup.ini", g.plugin_dir);
+                snprintf(g.unlock_path, sizeof(g.unlock_path), "%shome-makeup-unlocked.txt", g.plugin_dir);
+                char log_path[MAX_PATH];
+                snprintf(log_path, sizeof(log_path), "%shome-makeup.log", g.plugin_dir);
+                g.log_file = fopen(log_path, "w");
             }
         }
     }
+}
+
+static char *trim_ws(char *s)
+{
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+static void load_or_create_config(void)
+{
+    g.cfg_salon_mode  = SALON_MODE_EARNED;
+    g.cfg_unlock_pct  = 300u;
+    g.cfg_reapply_pct = 50u;
+
+    if (!g.ini_path[0]) return;
+
+    FILE *f = fopen(g.ini_path, "r");
+    if (!f) {
+        FILE *wf = fopen(g.ini_path, "w");
+        if (wf) {
+            fprintf(wf,
+                    "; Home Makeup v1.1.0 configuration\n"
+                    ";\n"
+                    "; salon_styles:\n"
+                    ";   earned - Buy a makeup style at any salon to unlock it permanently at home\n"
+                    ";   all    - Unlock all salon makeup styles at home immediately (vanilla salon prices)\n"
+                    ";   off    - Vanilla home defaults + collected magazines only (vanilla salon prices)\n"
+                    "salon_styles=earned\n"
+                    "\n"
+                    "; Salon price percentage for UNOWNED styles in 'earned' mode (default: 300 = 3x base price)\n"
+                    "salon_unlock_price_percent=300\n"
+                    "\n"
+                    "; Salon price percentage for ALREADY OWNED styles in 'earned' mode (default: 50 = 50%% convenience fee)\n"
+                    "salon_reapply_price_percent=50\n");
+            fclose(wf);
+        }
+        return;
+    }
+
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        char *p = trim_ws(line);
+        if (*p == '\0' || *p == ';' || *p == '#') continue;
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *key = trim_ws(p);
+        char *val = trim_ws(eq + 1);
+        if (_stricmp(key, "salon_styles") == 0) {
+            if (_stricmp(val, "off") == 0)         g.cfg_salon_mode = SALON_MODE_OFF;
+            else if (_stricmp(val, "all") == 0)    g.cfg_salon_mode = SALON_MODE_ALL;
+            else                                    g.cfg_salon_mode = SALON_MODE_EARNED;
+        } else if (_stricmp(key, "salon_unlock_price_percent") == 0) {
+            long v = strtol(val, NULL, 10);
+            if (v >= 100 && v <= 1000) g.cfg_unlock_pct = (uint32_t)v;
+        } else if (_stricmp(key, "salon_reapply_price_percent") == 0) {
+            long v = strtol(val, NULL, 10);
+            if (v >= 0 && v <= 500) g.cfg_reapply_pct = (uint32_t)v;
+        }
+    }
+    fclose(f);
+}
+
+static void load_unlocked_file(void)
+{
+    g.preloaded_unlock_count = 0;
+    if (!g.unlock_path[0]) return;
+    FILE *f = fopen(g.unlock_path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f) && g.preloaded_unlock_count < MAX_SALON_ITEMS) {
+        char *p = trim_ws(line);
+        if (*p == '\0' || *p == ';' || *p == '#') continue;
+        unsigned long h = strtoul(p, NULL, 16);
+        if (h == 0) continue;
+        int dup = 0;
+        for (uint32_t i = 0; i < g.preloaded_unlock_count; ++i) {
+            if (g.preloaded_unlocks[i] == (uint32_t)h) { dup = 1; break; }
+        }
+        if (!dup) g.preloaded_unlocks[g.preloaded_unlock_count++] = (uint32_t)h;
+    }
+    fclose(f);
+}
+
+static void save_unlocked_file(void)
+{
+    if (!g.unlock_path[0]) return;
+    FILE *f = fopen(g.unlock_path, "w");
+    if (!f) return;
+    fprintf(f, "# Unlocked Salon makeup styles for Home Makeup (one hex hash per line)\n");
+    for (uint32_t i = 0; i < g.salon_count; ++i) {
+        if (g.salon_items[i].owned) {
+            fprintf(f, "0x%08X\n", g.salon_items[i].hash);
+        }
+    }
+    fclose(f);
+}
+
+static int is_preloaded_unlock(uint32_t h)
+{
+    for (uint32_t i = 0; i < g.preloaded_unlock_count; ++i) {
+        if (g.preloaded_unlocks[i] == h) return 1;
+    }
+    return 0;
+}
+
+static uint32_t scale_price(uint32_t base_price, uint32_t pct)
+{
+    if (base_price == 0) return 0;
+    if (pct == 0) return 0;
+    uint64_t v = ((uint64_t)base_price * (uint64_t)pct + 50ull) / 100ull;
+    if (v == 0) v = 1;
+    if (v > 999999ull) v = 999999ull;
+    return (uint32_t)v;
 }
 
 static void add_makeup_hash(uint32_t h)
@@ -315,10 +487,92 @@ static uint8_t *find_cost_record(uint8_t *arr, uint16_t count, uint32_t item_has
     return NULL;
 }
 
-static void patch_magazine_acquire_costs_seh(void)
+/* Rebuild the Home Mirror "Styles" entry list: 3 Home defaults + any owned Salon styles */
+static void rebuild_home_styles_list(void)
+{
+    if (!g.home_makeup_node || !g.orig_home_entries) return;
+    uint16_t out_cnt = 0;
+
+    uint16_t def_cnt = g.orig_home_entry_count;
+    if (def_cnt > MAX_HOME_STYLE_ENTRIES) def_cnt = MAX_HOME_STYLE_ENTRIES;
+    memcpy(g.home_styles_buf, g.orig_home_entries, (size_t)def_cnt * ENTRY_STRIDE);
+    out_cnt = def_cnt;
+
+    if (g.cfg_salon_mode != SALON_MODE_OFF) {
+        for (uint32_t i = 0; i < g.salon_count && out_cnt < MAX_HOME_STYLE_ENTRIES; ++i) {
+            if (!g.salon_items[i].owned) continue;
+            /* Avoid duplicates if any salon hash overlaps a home default */
+            int dup = 0;
+            for (uint16_t j = 0; j < out_cnt; ++j) {
+                uint32_t eh = 0;
+                memcpy(&eh, g.home_styles_buf + (size_t)j * ENTRY_STRIDE, 4);
+                if (eh == g.salon_items[i].hash) { dup = 1; break; }
+            }
+            if (dup) continue;
+            memcpy(g.home_styles_buf + (size_t)out_cnt * ENTRY_STRIDE,
+                   g.salon_items[i].catalog_entry, ENTRY_STRIDE);
+            ++out_cnt;
+        }
+    }
+
+    g.home_default_node.entries     = g.home_styles_buf;
+    g.home_default_node.entry_count = out_cnt;
+    g.home_default_node.entry_cap   = MAX_HOME_STYLE_ENTRIES;
+}
+
+/* Apply current ownership & pricing state for a single Salon item in AcquireCostMgr */
+static void update_salon_item_cost_seh(uint32_t idx)
+{
+    if (idx >= g.salon_count) return;
+    salon_item_info_t *si = &g.salon_items[idx];
+    if (!si->cost_rec || si->cost_slot >= MAX_COST_SLOTS) return;
+
+    __try {
+        uint8_t *pool = g.cost_pools[si->cost_slot];
+        uint16_t out_cnt = 0;
+
+        /* Prepend Home Free acquire cost when owned */
+        if (si->owned && g.has_home_cost_def) {
+            memcpy(pool, g.home_cost_def, COST_DEF_STRIDE);
+            out_cnt = 1;
+        }
+
+        /* Copy original acquire costs, scaling the Salon cash price if in earned mode */
+        uint32_t target_price = si->base_price;
+        if (g.cfg_salon_mode == SALON_MODE_EARNED && si->has_salon_cost) {
+            target_price = si->owned
+                ? scale_price(si->base_price, g.cfg_reapply_pct)
+                : scale_price(si->base_price, g.cfg_unlock_pct);
+        }
+
+        for (uint16_t k = 0; k < si->orig_count && out_cnt < MAX_COSTS_PER_ITEM; ++k) {
+            const uint8_t *src = si->orig_costs + (size_t)k * COST_DEF_STRIDE;
+            uint32_t ctype = *(const uint32_t *)src;
+            if (ctype == COST_TYPE_HOME_FREE && si->owned) continue; /* already prepended */
+
+            uint8_t *dst = pool + (size_t)out_cnt * COST_DEF_STRIDE;
+            memcpy(dst, src, COST_DEF_STRIDE);
+
+            if (ctype == COST_TYPE_SALON && si->has_salon_cost && g.cfg_salon_mode == SALON_MODE_EARNED) {
+                g.curr_pools[idx][0] = si->curr_hash;
+                g.curr_pools[idx][1] = target_price;
+                *(uint32_t **)(dst + 0x10) = g.curr_pools[idx];
+                *(uint16_t *)(dst + 0x18)  = 1;
+                *(uint16_t *)(dst + 0x1A)  = 1;
+            }
+            ++out_cnt;
+        }
+
+        *(uint8_t **)(si->cost_rec + 0x18) = pool;
+        *(uint16_t *)(si->cost_rec + 0x20) = out_cnt;
+        *(uint16_t *)(si->cost_rec + 0x22) = out_cnt;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+static void patch_acquire_costs_seh(void)
 {
     __try {
-        if (!g.game_base || g.mag_count == 0) return;
+        if (!g.game_base) return;
 
         uint8_t *mgr = *(uint8_t **)(uintptr_t)(g.game_base + RVA_ACQUIRE_COST_MGR_PTR);
         if (!mgr) return;
@@ -332,21 +586,21 @@ static void patch_magazine_acquire_costs_seh(void)
 
         uint8_t *tmpl_costs = *(uint8_t **)(tmpl_rec + 0x18);
         uint16_t tmpl_cnt   = *(const uint16_t *)(tmpl_rec + 0x20);
-        uint8_t  home_cost_def[COST_DEF_STRIDE];
-        int found_home_def = 0;
+        g.has_home_cost_def = 0;
 
         for (uint16_t k = 0; k < tmpl_cnt; ++k) {
             const uint8_t *cd = tmpl_costs + (size_t)k * COST_DEF_STRIDE;
             if (*(const uint32_t *)cd == COST_TYPE_HOME_FREE) {
-                memcpy(home_cost_def, cd, COST_DEF_STRIDE);
-                found_home_def = 1;
+                memcpy(g.home_cost_def, cd, COST_DEF_STRIDE);
+                g.has_home_cost_def = 1;
                 break;
             }
         }
-        if (!found_home_def) return;
+        if (!g.has_home_cost_def) return;
 
-        uint32_t patched = 0;
-        for (uint32_t i = 0; i < g.mag_count && g.patched_cost_count < MAX_MAG_ITEMS; ++i) {
+        /* 1. Magazine items: prepend Home Free (0x3B79583B), keep vanilla Salon price */
+        uint32_t mag_patched = 0;
+        for (uint32_t i = 0; i < g.mag_count && g.patched_cost_count < MAX_COST_SLOTS; ++i) {
             uint32_t item_hash = g.mag_hashes[i];
             if (item_hash == 0) continue;
 
@@ -366,9 +620,9 @@ static void patch_magazine_acquire_costs_seh(void)
             }
             if (already_has_home || orig_cnt >= MAX_COSTS_PER_ITEM) continue;
 
-            uint32_t slot = g.patched_cost_count;
+            uint32_t slot = g.patched_cost_count++;
             uint8_t *pool = g.cost_pools[slot];
-            memcpy(pool, home_cost_def, COST_DEF_STRIDE);
+            memcpy(pool, g.home_cost_def, COST_DEF_STRIDE);
             if (orig_costs && orig_cnt > 0) {
                 memcpy(pool + COST_DEF_STRIDE, orig_costs, (size_t)orig_cnt * COST_DEF_STRIDE);
             }
@@ -377,23 +631,105 @@ static void patch_magazine_acquire_costs_seh(void)
             g.cost_backups[slot].orig_costs = orig_costs;
             g.cost_backups[slot].orig_count = orig_cnt;
             g.cost_backups[slot].orig_cap   = orig_cap;
-            g.patched_cost_count++;
 
             uint16_t new_cnt = (uint16_t)(orig_cnt + 1);
             *(uint8_t **)(rec + 0x18) = pool;
             *(uint16_t *)(rec + 0x20) = new_cnt;
             *(uint16_t *)(rec + 0x22) = new_cnt;
-            ++patched;
+            ++mag_patched;
         }
 
-        char msg[160];
+        char msg[224];
         snprintf(msg, sizeof(msg),
                  "Patched Home Free acquire cost (0x3B79583B) onto %u/%u magazine makeup items",
-                 patched, g.mag_count);
+                 mag_patched, g.mag_count);
         log_line(msg);
+
+        /* 2. Salon items: set up backups, price scaling (earned mode), and Home Free for owned items */
+        if (g.cfg_salon_mode != SALON_MODE_OFF) {
+            uint32_t salon_patched = 0, salon_owned = 0;
+            for (uint32_t i = 0; i < g.salon_count && g.patched_cost_count < MAX_COST_SLOTS; ++i) {
+                salon_item_info_t *si = &g.salon_items[i];
+                uint8_t *rec = find_cost_record(arr, count, si->hash);
+                if (!rec) continue;
+
+                uint8_t *orig_costs = *(uint8_t **)(rec + 0x18);
+                uint16_t orig_cnt   = *(const uint16_t *)(rec + 0x20);
+                uint16_t orig_cap   = *(const uint16_t *)(rec + 0x22);
+                if (!orig_costs || orig_cnt == 0 || orig_cnt >= MAX_COSTS_PER_ITEM) continue;
+
+                si->cost_rec   = rec;
+                si->orig_costs = orig_costs;
+                si->orig_count = orig_cnt;
+                si->orig_cap   = orig_cap;
+                si->has_salon_cost = 0;
+                si->base_price = 0;
+                si->curr_hash  = CURRENCY_CASH;
+
+                for (uint16_t k = 0; k < orig_cnt; ++k) {
+                    const uint8_t *cd = orig_costs + (size_t)k * COST_DEF_STRIDE;
+                    if (*(const uint32_t *)cd == COST_TYPE_SALON) {
+                        const uint32_t *curr = *(const uint32_t *const *)(cd + 0x10);
+                        uint16_t ccnt = *(const uint16_t *)(cd + 0x18);
+                        if (curr && ccnt >= 1) {
+                            si->curr_hash      = curr[0];
+                            si->base_price     = curr[1];
+                            si->has_salon_cost = 1;
+                        }
+                        break;
+                    }
+                }
+
+                uint32_t slot = g.patched_cost_count++;
+                si->cost_slot = slot;
+                g.cost_backups[slot].rec        = rec;
+                g.cost_backups[slot].orig_costs = orig_costs;
+                g.cost_backups[slot].orig_count = orig_cnt;
+                g.cost_backups[slot].orig_cap   = orig_cap;
+
+                update_salon_item_cost_seh(i);
+                ++salon_patched;
+                if (si->owned) ++salon_owned;
+            }
+
+            snprintf(msg, sizeof(msg),
+                     "Salon styles mode=%s: %u/%u patched (%u owned at home; unlock=%u%%, reapply=%u%%)",
+                     g.cfg_salon_mode == SALON_MODE_ALL ? "all" : "earned",
+                     salon_patched, g.salon_count, salon_owned,
+                     g.cfg_unlock_pct, g.cfg_reapply_pct);
+            log_line(msg);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        log_line("patch_magazine_acquire_costs: SEH exception caught safely");
+        log_line("patch_acquire_costs: SEH exception caught safely");
     }
+}
+
+static void unlock_salon_style_if_needed(uint32_t item_hash)
+{
+    if (g.cfg_salon_mode != SALON_MODE_EARNED || item_hash == 0) return;
+
+    EnterCriticalSection(&g.cs);
+    for (uint32_t i = 0; i < g.salon_count; ++i) {
+        salon_item_info_t *si = &g.salon_items[i];
+        if (si->hash == item_hash) {
+            if (!si->owned) {
+                si->owned = 1;
+                update_salon_item_cost_seh(i);
+                rebuild_home_styles_list();
+                save_unlocked_file();
+
+                uint32_t old_p = scale_price(si->base_price, g.cfg_unlock_pct);
+                uint32_t new_p = scale_price(si->base_price, g.cfg_reapply_pct);
+                char buf[192];
+                snprintf(buf, sizeof(buf),
+                         "Unlocked Salon makeup 0x%08X for Home Mirror (Salon price $%u -> $%u)",
+                         item_hash, old_p, new_p);
+                log_line(buf);
+            }
+            break;
+        }
+    }
+    LeaveCriticalSection(&g.cs);
 }
 
 static int try_patch_catalog_and_costs_seh(void)
@@ -443,6 +779,29 @@ static int try_patch_catalog_and_costs_seh(void)
             memcpy(&g.mag_hashes[i], salon_mag->entries + (size_t)i * ENTRY_STRIDE, 4);
         }
 
+        /* Collect all Salon makeup styles */
+        g.salon_count = 0;
+        if (salon_styles->entries && salon_styles->entry_count > 0) {
+            uint16_t sc = salon_styles->entry_count;
+            if (sc > MAX_SALON_ITEMS) sc = MAX_SALON_ITEMS;
+            for (uint16_t i = 0; i < sc; ++i) {
+                const uint8_t *ent = salon_styles->entries + (size_t)i * ENTRY_STRIDE;
+                uint32_t h = 0;
+                memcpy(&h, ent, 4);
+                if (h == 0) continue;
+                salon_item_info_t *si = &g.salon_items[g.salon_count++];
+                memset(si, 0, sizeof(*si));
+                si->hash = h;
+                memcpy(si->catalog_entry, ent, ENTRY_STRIDE);
+                si->cost_slot = MAX_COST_SLOTS;
+                if (g.cfg_salon_mode == SALON_MODE_ALL) {
+                    si->owned = 1;
+                } else if (g.cfg_salon_mode == SALON_MODE_EARNED) {
+                    si->owned = is_preloaded_unlock(h);
+                }
+            }
+        }
+
         if (home_makeup->entry_count > 0 && home_makeup->child_count == 0) {
             g.home_makeup_node      = home_makeup;
             g.orig_home_children    = home_makeup->children;
@@ -456,9 +815,7 @@ static int try_patch_catalog_and_costs_seh(void)
             g.home_default_node.children    = NULL;
             g.home_default_node.child_count = 0;
             g.home_default_node.child_cap   = 0;
-            g.home_default_node.entries     = g.orig_home_entries;
-            g.home_default_node.entry_count = g.orig_home_entry_count;
-            g.home_default_node.entry_cap   = g.orig_home_entry_cap;
+            rebuild_home_styles_list();
 
             g.new_home_children[0] = &g.home_default_node;
             g.new_home_children[1] = salon_mag;
@@ -472,12 +829,12 @@ static int try_patch_catalog_and_costs_seh(void)
 
             char msg[224];
             snprintf(msg, sizeof(msg),
-                     "Converted Home Makeup into 2 submenus (%u defaults + %u magazine; %u total makeup hashes tracked)",
-                     (unsigned)g.orig_home_entry_count, (unsigned)g.mag_count, (unsigned)g.all_makeup_count);
+                     "Converted Home Makeup into 2 submenus (%u styles + %u magazine; %u total makeup hashes tracked)",
+                     (unsigned)g.home_default_node.entry_count, (unsigned)g.mag_count, (unsigned)g.all_makeup_count);
             log_line(msg);
         }
 
-        patch_magazine_acquire_costs_seh();
+        patch_acquire_costs_seh();
         ok = 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         log_line("try_patch_catalog_and_costs: SEH exception caught safely");
@@ -551,7 +908,6 @@ static void wrap_rem_outfit_tag(rage_native_ctx_t *ctx, native_handler_fn orig, 
                             }
                         }
                         if (!still_present) {
-                            /* Re-insert in-place with Fresh Stage 0 state (capacity is guaranteed >= cnt+1) */
                             pairs[cnt * 2]     = h;
                             pairs[cnt * 2 + 1] = MAKEUP_STATE_FRESH;
                             ++cnt;
@@ -717,12 +1073,24 @@ static void detour_unlock_passthrough(rage_native_ctx_t *ctx)
 
 static void detour_inv_get_guid(rage_native_ctx_t *ctx)
 {
+    uint32_t inv_id    = 0;
+    uint32_t item_hash = 0;
+    uint32_t slot_hash = 0;
     if (ctx && ctx->args && ctx->arg_count >= 4) {
-        if ((uint32_t)ctx->args[3] == SLOT_MAKEUP_INV) {
-            g.mirror_menu_until = GetTickCount64() + 2000ull;
+        inv_id    = (uint32_t)ctx->args[0];
+        item_hash = (uint32_t)ctx->args[2];
+        slot_hash = (uint32_t)ctx->args[3];
+        if (slot_hash == SLOT_MAKEUP_INV) {
+            g.mirror_menu_until = GetTickCount64() + 6000ull;
         }
     }
+
     if (g.orig_inv_get_guid) g.orig_inv_get_guid(ctx);
+
+    if (inv_id == INV_ID_LUCIA && slot_hash == SLOT_MAKEUP_INV &&
+        ctx && ctx->ret && (*(const uint32_t *)ctx->ret) != 0) {
+        unlock_salon_style_if_needed(item_hash);
+    }
 }
 
 static void detour_get_item_set_entries(rage_native_ctx_t *ctx)
@@ -731,7 +1099,7 @@ static void detour_get_item_set_entries(rage_native_ctx_t *ctx)
     if (ctx && ctx->args && ctx->arg_count >= 1) {
         uint32_t cat = (uint32_t)ctx->args[0];
         if (cat == CATALOG_HOME_MIRROR || cat == CATALOG_SALON) {
-            g.mirror_menu_until = GetTickCount64() + 2000ull;
+            g.mirror_menu_until = GetTickCount64() + 6000ull;
         }
     }
     if (g.orig_set_entries) g.orig_set_entries(ctx);
@@ -765,7 +1133,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
         return VISE_ERR_ALREADY_REGISTERED;
 
     InitializeCriticalSection(&g.cs);
-    open_log_beside_asi();
+    init_paths_and_log();
+    load_or_create_config();
+    load_unlocked_file();
 
     vise_target_image_info_v1 img;
     memset(&img, 0, sizeof(img));
@@ -773,7 +1143,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     if (host->target_image(host->ctx, &img) == VISE_OK)
         g.game_base = img.base_address;
 
-    log_line("home-makeup v1.0.0 init");
+    log_line("home-makeup v1.1.0 init");
     g.host = host;
 
     install_one(host, 0, "GET_ITEM_SET_ENTRIES", RVA_GET_ITEM_SET_ENTRIES, (void *)&detour_get_item_set_entries, (void **)&g.orig_set_entries,        EXP_PUSH3_SUB30);
@@ -787,7 +1157,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 
     *info = (vise_plugin_info_v1){
         sizeof(*info), VISE_ABI_MAJOR, 6,
-        sview("Home Makeup"), sview("1.0.0"), sview("custom")
+        sview("Home Makeup"), sview("1.1.0"), sview("custom")
     };
     return VISE_OK;
 }
@@ -797,7 +1167,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     if (!g.host || host != g.host) return;
     EnterCriticalSection(&g.cs);
     restore_all_seh();
-    log_line("home-makeup v1.0.0 shutdown");
+    log_line("home-makeup v1.1.0 shutdown");
     if (g.log_file) { fclose(g.log_file); g.log_file = NULL; }
     LeaveCriticalSection(&g.cs);
     DeleteCriticalSection(&g.cs);
