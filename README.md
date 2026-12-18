@@ -7,7 +7,7 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 ## Features
 
 1. **Collected Makeup Magazines at Home (Native Submenu)**
-   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: **Styles** and **Magazine Styles**.
+   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: **Signature Styles** and **Magazine Styles**.
    - Dynamically shows only the Makeup Magazine styles you have actually found/unlocked in-game — as you collect new magazines, they automatically appear at home.
    - Grants magazine makeup styles the native Home Free acquire cost so they can be applied and removed at home at no cost while keeping Salon pricing untouched.
 
