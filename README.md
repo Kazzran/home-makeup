@@ -34,6 +34,8 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 
 A small diagnostic log is written to `plugins/home-makeup.log` on launch. All runtime catalog and acquire-cost patches are cleanly restored on unload, and your save files are never modified.
 
+If you're running a different mod handler like vicehook, feel free to fork the project or recompile it for your own setup.
+
 ## Building from Source
 
 Requires **CMake 3.24+**, **MSVC (Visual Studio 2022 Build Tools)**, and the **VISE Developer SDK (`0.6.2+`)**.
