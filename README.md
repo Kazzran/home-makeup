@@ -7,9 +7,8 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 ## Features
 
 1. **Collected Makeup Magazines at Home (Native Submenu)**
-   - Turns Lucia's Home Mirror **Freshen Up → Makeup** menu into two native submenus matching the Salon: **Signature** (default + unlocked salon styles) and **Magazine Styles**.
+   - Turns Lucia's Home Mirror **Makeup** menu into two native submenus matching the Salon: **Signature** (default + unlocked salon styles) and **Magazine Styles**, free to apply and remove at home while keeping Salon pricing untouched.
    - In `earned` and `off` modes, dynamically shows only the Makeup Magazine styles you have actually found/unlocked in-game. In `all` mode, unlocks all 8 Magazine Styles at home too.
-   - Grants magazine makeup styles the native Home Free acquire cost so they can be applied and removed at home at no cost while keeping Salon pricing untouched.
 
 2. **Buy-Once, Keep-Forever Salon Makeup Styles *(v1.1.0+)***
    - Buying any of the 54 Salon makeup styles at a salon permanently unlocks it for free in Lucia's Home Mirror (stored in `plugins/home-makeup-unlocked.txt` — your save files are never modified).
@@ -18,7 +17,7 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 
 3. **Buy-Once, Keep-Forever Hairstyles at Home *(New in v1.2.0)***
    - Buying any of Lucia's 86 Salon hairstyles at a salon permanently unlocks it for free in Lucia's Home Mirror **Hair** menu (using the same 300% unlock / 50% salon reapplication pricing in `earned` mode).
-   - Organizes unlocked hairstyles into native **Standard** and **Signature** submenus (only showing submenus where you own at least one style).
+   - Organizes unlocked hairstyles into native **Standard**, **Signature**, and (when magazine hairstyles are found/unlocked) **Magazine Styles** submenus, only showing submenus where you own at least one style.
    - **Hair Coloring remains Salon-exclusive** with vanilla pricing.
    - **Hair Length Note:** GTA VI's native hair-growth length check still applies at home — if Lucia's hair is currently too short for a long style, it stays locked with the hint **`Current hair is too short (visit a salon for extensions)`**.
    - Configurable via `plugins/home-makeup.ini` (`hair_styles = earned | all | off`, `hair_unlock_price_percent`, `hair_reapply_price_percent`).
