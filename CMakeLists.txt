@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(HomeMakeup LANGUAGES C)
+project(HomeMakeup VERSION 1.2.0 LANGUAGES C)
 
 find_package(VISE 0.1 CONFIG REQUIRED)
 
@@ -9,6 +9,7 @@ target_compile_features(home-makeup PRIVATE c_std_11)
 
 set_target_properties(home-makeup PROPERTIES
     PREFIX ""
+    OUTPUT_NAME "home-makeup-${PROJECT_VERSION}"
     SUFFIX ".asi"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out"
