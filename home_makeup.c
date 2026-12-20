@@ -10,7 +10,7 @@
 #include <string.h>
 
 /*
- * Home Makeup & Hair (.asi) v1.2.0
+ * Home Makeup & Hair (.asi) v1.3.0
  *
  * 1. Makeup at Home:
  *    - Converts Lucia's Home Mirror "Freshen Up -> Makeup" (catalog 0xF5244559,
@@ -123,9 +123,12 @@ typedef uint8_t    *(*itemdb_lookup_fn)(void *mgr, uint32_t item_hash);
 /* Verified hashes */
 #define CATALOG_HOME_MIRROR         0xF5244559u
 #define CATALOG_SALON               0x1546FB62u
+#define CATALOG_JASON_MIRROR        0xE993EC0Du
+#define CATALOG_BARBER              0x50D3744Eu
 #define SET_HOME_MAKEUP             0x114C7BD5u
 #define SET_SALON_MAKEUP_STYLES     0x77101E3Fu
 #define SET_HAIR_STYLES             0x30EB82C6u
+#define SET_FACIAL_HAIR             0x509DE9C8u
 #define SET_HAIR_NONE_NODE          0x7A9FF002u
 #define COST_TYPE_HOME_FREE         0x3B79583Bu
 #define COST_TYPE_SALON             0xC96FEC6Bu
@@ -133,6 +136,7 @@ typedef uint8_t    *(*itemdb_lookup_fn)(void *mgr, uint32_t item_hash);
 
 #define PERSCHAR_LUCIA              0xD058819Fu
 #define INV_ID_LUCIA                0xC0000002u
+#define INV_ID_JASON                0xC0000003u
 #define SLOT_MAKEUP_INV             0xD1845892u
 #define SLOT_HAIR_INV               0x68146FBFu
 #define MAKEUP_CATEGORY_HASH        0xA9B16C2Eu
@@ -156,9 +160,9 @@ typedef uint8_t    *(*itemdb_lookup_fn)(void *mgr, uint32_t item_hash);
 #define MAX_HAIR_SUB_ENTRIES        80u
 #define MAX_ALL_MAKEUP_ITEMS        1024u
 #define MAX_COSTS_PER_ITEM          8u
-#define MAX_COST_SLOTS              320u
-#define MAX_CURR_SLOTS              256u
-#define MAX_PRELOADED_UNLOCKS       256u
+#define MAX_COST_SLOTS              512u
+#define MAX_CURR_SLOTS              512u
+#define MAX_PRELOADED_UNLOCKS       512u
 #define MAX_HOME_CHILDREN           16u
 
 typedef struct hair_submenu {
@@ -166,6 +170,23 @@ typedef struct hair_submenu {
     item_set_node_t  node;
     uint8_t          entries_buf[MAX_HAIR_SUB_ENTRIES * ENTRY_STRIDE];
 } hair_submenu_t;
+
+typedef struct hair_category {
+    const char       *cost_label;
+    const char       *unlock_label;
+    item_set_node_t  *home_node;
+    item_set_node_t **orig_children;
+    uint16_t          orig_child_count;
+    uint16_t          orig_child_cap;
+    uint8_t          *orig_entries;
+    uint16_t          orig_entry_count;
+    uint16_t          orig_entry_cap;
+    uint32_t          submenu_count;
+    hair_submenu_t    submenus[MAX_HAIR_SUBMENUS];
+    item_set_node_t  *new_children[MAX_HAIR_SUBMENUS];
+    uint32_t          item_count;
+    unlockable_item_t items[MAX_SALON_HAIR_ITEMS];
+} hair_category_t;
 
 static const uint8_t EXP_PUSH3_SUB30[13] = {
     0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89
@@ -234,18 +255,10 @@ static struct {
     item_set_node_t  *new_home_children[MAX_HOME_CHILDREN];
     uint8_t           home_styles_buf[MAX_HOME_STYLE_ENTRIES * ENTRY_STRIDE];
 
-    /* Home Mirror Hair node backup & dynamic submenus */
-    item_set_node_t  *home_hair_node;
-    item_set_node_t **orig_hair_children;
-    uint16_t          orig_hair_child_count;
-    uint16_t          orig_hair_child_cap;
-    uint8_t          *orig_hair_entries;
-    uint16_t          orig_hair_entry_count;
-    uint16_t          orig_hair_entry_cap;
-    uint32_t          hair_submenu_count;
-    hair_submenu_t    hair_submenus[MAX_HAIR_SUBMENUS];
-    item_set_node_t  *new_hair_children[MAX_HAIR_SUBMENUS];
-    uint8_t           home_hair_buf[MAX_HOME_HAIR_ENTRIES * ENTRY_STRIDE];
+    /* Home Mirror Hair / Facial Hair node backups & dynamic submenus */
+    hair_category_t lucia_hair;
+    hair_category_t jason_hair;
+    hair_category_t jason_facial;
 
     /* Home Free cost template (0x3B79583B) */
     uint8_t home_cost_def[COST_DEF_STRIDE];
@@ -256,12 +269,9 @@ static struct {
     uint32_t         mag_count;
     uint32_t         mag_hashes[MAX_MAG_ITEMS];
 
-    /* Unlockable Salon Makeup & Hair items */
+    /* Unlockable Salon Makeup items */
     uint32_t          salon_makeup_count;
     unlockable_item_t salon_makeup[MAX_SALON_MAKEUP_ITEMS];
-
-    uint32_t          salon_hair_count;
-    unlockable_item_t salon_hair[MAX_SALON_HAIR_ITEMS];
 
     uint32_t preloaded_unlock_count;
     uint32_t preloaded_unlocks[MAX_PRELOADED_UNLOCKS];
@@ -362,7 +372,7 @@ static void load_or_create_config(void)
         FILE *wf = fopen(g.ini_path, "w");
         if (wf) {
             fprintf(wf,
-                    "; Home Makeup & Hair v1.2.0 configuration\n"
+                    "; Home Makeup & Hair v1.3.0 configuration\n"
                     ";\n"
                     "; salon_styles (Makeup):\n"
                     ";   earned - Buy a makeup style at any salon to unlock it permanently at home\n"
@@ -467,22 +477,25 @@ static void load_unlocked_file(void)
     fclose(f);
 }
 
+static void save_unlocked_category(FILE *f, const unlockable_item_t *items, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; ++i) {
+        if (items[i].owned) {
+            fprintf(f, "0x%08X\n", items[i].hash);
+        }
+    }
+}
+
 static void save_unlocked_file(void)
 {
     if (!g.unlock_path[0]) return;
     FILE *f = fopen(g.unlock_path, "w");
     if (!f) return;
-    fprintf(f, "# Unlocked Salon makeup & hair styles for Home Mirror (one hex hash per line)\n");
-    for (uint32_t i = 0; i < g.salon_makeup_count; ++i) {
-        if (g.salon_makeup[i].owned) {
-            fprintf(f, "0x%08X\n", g.salon_makeup[i].hash);
-        }
-    }
-    for (uint32_t i = 0; i < g.salon_hair_count; ++i) {
-        if (g.salon_hair[i].owned) {
-            fprintf(f, "0x%08X\n", g.salon_hair[i].hash);
-        }
-    }
+    fprintf(f, "# Unlocked Salon/Barber makeup, hair & facial hair styles for Home Mirror (one hex hash per line)\n");
+    save_unlocked_category(f, g.salon_makeup, g.salon_makeup_count);
+    save_unlocked_category(f, g.lucia_hair.items, g.lucia_hair.item_count);
+    save_unlocked_category(f, g.jason_hair.items, g.jason_hair.item_count);
+    save_unlocked_category(f, g.jason_facial.items, g.jason_facial.item_count);
     fclose(f);
 }
 
@@ -624,16 +637,15 @@ static int is_in_entry_list(const uint8_t *entries, uint16_t count, uint32_t tar
 }
 
 /* Recursively collect unlockable Salon hairstyles AND register each Salon hair submenu */
-static void collect_salon_hair_recursive(item_set_node_t *node, int depth,
-                                         const uint8_t *home_defaults, uint16_t home_def_cnt)
+static void collect_hair_category_recursive(hair_category_t *hc, item_set_node_t *node, int depth)
 {
-    if (!node || depth > 6) return;
+    if (!hc || !node || depth > 6) return;
     if (node->hash == SET_HAIR_NONE_NODE) return;
 
     if (node->entries && node->entry_count > 0 && node->entry_count <= 256) {
-        /* Register this Salon node as a dynamic submenu candidate for Home Mirror Hair */
-        if (g.hair_submenu_count < MAX_HAIR_SUBMENUS) {
-            hair_submenu_t *sub = &g.hair_submenus[g.hair_submenu_count++];
+        /* Register this Salon/Barber node as a dynamic submenu candidate for Home Mirror */
+        if (hc->submenu_count < MAX_HAIR_SUBMENUS) {
+            hair_submenu_t *sub = &hc->submenus[hc->submenu_count++];
             memset(sub, 0, sizeof(*sub));
             sub->src_node = node;
             memcpy(&sub->node, node, sizeof(item_set_node_t));
@@ -645,20 +657,20 @@ static void collect_salon_hair_recursive(item_set_node_t *node, int depth,
             sub->node.entry_cap   = MAX_HAIR_SUB_ENTRIES;
         }
 
-        for (uint16_t i = 0; i < node->entry_count && g.salon_hair_count < MAX_SALON_HAIR_ITEMS; ++i) {
+        for (uint16_t i = 0; i < node->entry_count && hc->item_count < MAX_SALON_HAIR_ITEMS; ++i) {
             const uint8_t *ent = node->entries + (size_t)i * ENTRY_STRIDE;
             uint32_t h = 0;
             memcpy(&h, ent, 4);
             if (h == 0) continue;
-            if (is_in_entry_list(home_defaults, home_def_cnt, h)) continue;
+            if (is_in_entry_list(hc->orig_entries, hc->orig_entry_count, h)) continue;
 
             int dup = 0;
-            for (uint32_t j = 0; j < g.salon_hair_count; ++j) {
-                if (g.salon_hair[j].hash == h) { dup = 1; break; }
+            for (uint32_t j = 0; j < hc->item_count; ++j) {
+                if (hc->items[j].hash == h) { dup = 1; break; }
             }
             if (dup) continue;
 
-            unlockable_item_t *hi = &g.salon_hair[g.salon_hair_count++];
+            unlockable_item_t *hi = &hc->items[hc->item_count++];
             memset(hi, 0, sizeof(*hi));
             hi->hash = h;
             memcpy(hi->catalog_entry, ent, ENTRY_STRIDE);
@@ -674,15 +686,15 @@ static void collect_salon_hair_recursive(item_set_node_t *node, int depth,
 
     if (node->children && node->child_count > 0 && node->child_count <= 64) {
         for (uint16_t i = 0; i < node->child_count; ++i) {
-            collect_salon_hair_recursive(node->children[i], depth + 1, home_defaults, home_def_cnt);
+            collect_hair_category_recursive(hc, node->children[i], depth + 1);
         }
     }
 }
 
-static int is_salon_hair_owned(uint32_t h)
+static int is_hair_category_owned(const hair_category_t *hc, uint32_t h)
 {
-    for (uint32_t i = 0; i < g.salon_hair_count; ++i) {
-        if (g.salon_hair[i].hash == h) return g.salon_hair[i].owned;
+    for (uint32_t i = 0; i < hc->item_count; ++i) {
+        if (hc->items[i].hash == h) return hc->items[i].owned;
     }
     return 0;
 }
@@ -710,24 +722,24 @@ static void rebuild_home_makeup_list(void)
     g.home_default_node.entry_cap   = MAX_HOME_STYLE_ENTRIES;
 }
 
-/* Rebuild Home Mirror Hair into dynamic native submenus (only showing submenus with >= 1 owned/default style) */
-static void rebuild_home_hair_list(void)
+/* Rebuild a Home Mirror hair/facial-hair node into dynamic native submenus (only showing submenus with >= 1 owned/default style) */
+static void rebuild_hair_category_list(hair_category_t *hc)
 {
-    if (!g.home_hair_node || !g.orig_hair_entries) return;
+    if (!hc || !hc->home_node || !hc->orig_entries) return;
 
-    if (g.cfg_hair_mode == SALON_MODE_OFF || g.hair_submenu_count == 0) {
-        g.home_hair_node->children    = g.orig_hair_children;
-        g.home_hair_node->child_count = g.orig_hair_child_count;
-        g.home_hair_node->child_cap   = g.orig_hair_child_cap;
-        g.home_hair_node->entries     = g.orig_hair_entries;
-        g.home_hair_node->entry_count = g.orig_hair_entry_count;
-        g.home_hair_node->entry_cap   = g.orig_hair_entry_cap;
+    if (g.cfg_hair_mode == SALON_MODE_OFF || hc->submenu_count == 0) {
+        hc->home_node->children    = hc->orig_children;
+        hc->home_node->child_count = hc->orig_child_count;
+        hc->home_node->child_cap   = hc->orig_child_cap;
+        hc->home_node->entries     = hc->orig_entries;
+        hc->home_node->entry_count = hc->orig_entry_count;
+        hc->home_node->entry_cap   = hc->orig_entry_cap;
         return;
     }
 
     uint16_t active_children = 0;
-    for (uint32_t s = 0; s < g.hair_submenu_count; ++s) {
-        hair_submenu_t *sub = &g.hair_submenus[s];
+    for (uint32_t s = 0; s < hc->submenu_count; ++s) {
+        hair_submenu_t *sub = &hc->submenus[s];
         uint16_t out_cnt = 0;
         if (sub->src_node && sub->src_node->entries) {
             for (uint16_t i = 0; i < sub->src_node->entry_count && out_cnt < MAX_HAIR_SUB_ENTRIES; ++i) {
@@ -735,8 +747,8 @@ static void rebuild_home_hair_list(void)
                 uint32_t h = 0;
                 memcpy(&h, ent, 4);
                 if (h == 0) continue;
-                int is_def = is_in_entry_list(g.orig_hair_entries, g.orig_hair_entry_count, h);
-                if (!is_def && !is_salon_hair_owned(h)) continue;
+                int is_def = is_in_entry_list(hc->orig_entries, hc->orig_entry_count, h);
+                if (!is_def && !is_hair_category_owned(hc, h)) continue;
                 if (is_in_entry_list(sub->entries_buf, out_cnt, h)) continue;
                 memcpy(sub->entries_buf + (size_t)out_cnt * ENTRY_STRIDE, ent, ENTRY_STRIDE);
                 ++out_cnt;
@@ -746,21 +758,21 @@ static void rebuild_home_hair_list(void)
         sub->node.entry_count = out_cnt;
         sub->node.entry_cap   = MAX_HAIR_SUB_ENTRIES;
         if (out_cnt > 0 && active_children < MAX_HAIR_SUBMENUS) {
-            g.new_hair_children[active_children++] = &sub->node;
+            hc->new_children[active_children++] = &sub->node;
         }
     }
 
-    /* Guarantee every vanilla home default hairstyle is present in at least submenu 0 */
-    if (g.hair_submenu_count > 0) {
-        hair_submenu_t *sub0 = &g.hair_submenus[0];
-        for (uint16_t d = 0; d < g.orig_hair_entry_count; ++d) {
-            const uint8_t *dent = g.orig_hair_entries + (size_t)d * ENTRY_STRIDE;
+    /* Guarantee every vanilla home default style is present in at least submenu 0 */
+    if (hc->submenu_count > 0) {
+        hair_submenu_t *sub0 = &hc->submenus[0];
+        for (uint16_t d = 0; d < hc->orig_entry_count; ++d) {
+            const uint8_t *dent = hc->orig_entries + (size_t)d * ENTRY_STRIDE;
             uint32_t dh = 0;
             memcpy(&dh, dent, 4);
             if (dh == 0) continue;
             int found = 0;
-            for (uint32_t s = 0; s < g.hair_submenu_count && !found; ++s) {
-                if (is_in_entry_list(g.hair_submenus[s].entries_buf, g.hair_submenus[s].node.entry_count, dh))
+            for (uint32_t s = 0; s < hc->submenu_count && !found; ++s) {
+                if (is_in_entry_list(hc->submenus[s].entries_buf, hc->submenus[s].node.entry_count, dh))
                     found = 1;
             }
             if (!found && sub0->node.entry_count < MAX_HAIR_SUB_ENTRIES) {
@@ -768,31 +780,31 @@ static void rebuild_home_hair_list(void)
                 sub0->node.entry_count++;
                 int in_children = 0;
                 for (uint16_t c = 0; c < active_children; ++c) {
-                    if (g.new_hair_children[c] == &sub0->node) { in_children = 1; break; }
+                    if (hc->new_children[c] == &sub0->node) { in_children = 1; break; }
                 }
                 if (!in_children && active_children < MAX_HAIR_SUBMENUS) {
-                    g.new_hair_children[active_children++] = &sub0->node;
+                    hc->new_children[active_children++] = &sub0->node;
                 }
             }
         }
     }
 
     if (active_children >= 2) {
-        g.home_hair_node->entries     = NULL;
-        g.home_hair_node->entry_count = 0;
-        g.home_hair_node->entry_cap   = 0;
-        g.home_hair_node->children    = g.new_hair_children;
-        g.home_hair_node->child_count = active_children;
-        g.home_hair_node->child_cap   = active_children;
+        hc->home_node->entries     = NULL;
+        hc->home_node->entry_count = 0;
+        hc->home_node->entry_cap   = 0;
+        hc->home_node->children    = hc->new_children;
+        hc->home_node->child_count = active_children;
+        hc->home_node->child_cap   = active_children;
     } else if (active_children == 1) {
         /* Single active category: keep flat so there's no redundant 1-item submenu */
-        item_set_node_t *only = g.new_hair_children[0];
-        g.home_hair_node->children    = NULL;
-        g.home_hair_node->child_count = 0;
-        g.home_hair_node->child_cap   = 0;
-        g.home_hair_node->entries     = only->entries;
-        g.home_hair_node->entry_count = only->entry_count;
-        g.home_hair_node->entry_cap   = only->entry_cap;
+        item_set_node_t *only = hc->new_children[0];
+        hc->home_node->children    = NULL;
+        hc->home_node->child_count = 0;
+        hc->home_node->child_cap   = 0;
+        hc->home_node->entries     = only->entries;
+        hc->home_node->entry_count = only->entry_count;
+        hc->home_node->entry_cap   = only->entry_cap;
     }
 }
 
@@ -986,10 +998,22 @@ static void patch_acquire_costs_seh(void)
                               g.cfg_makeup_mode, g.cfg_makeup_unlock_pct, g.cfg_makeup_reapply_pct,
                               "Salon makeup");
 
-        /* 3. Salon Hair items (Lucia) */
-        init_unlockable_costs(arr, count, g.salon_hair, g.salon_hair_count,
-                              g.cfg_hair_mode, g.cfg_hair_unlock_pct, g.cfg_hair_reapply_pct,
-                              "Salon hair  ");
+        /* 3. Salon / Barber Hair & Facial Hair items */
+        if (g.lucia_hair.item_count > 0) {
+            init_unlockable_costs(arr, count, g.lucia_hair.items, g.lucia_hair.item_count,
+                                  g.cfg_hair_mode, g.cfg_hair_unlock_pct, g.cfg_hair_reapply_pct,
+                                  g.lucia_hair.cost_label);
+        }
+        if (g.jason_hair.item_count > 0) {
+            init_unlockable_costs(arr, count, g.jason_hair.items, g.jason_hair.item_count,
+                                  g.cfg_hair_mode, g.cfg_hair_unlock_pct, g.cfg_hair_reapply_pct,
+                                  g.jason_hair.cost_label);
+        }
+        if (g.jason_facial.item_count > 0) {
+            init_unlockable_costs(arr, count, g.jason_facial.items, g.jason_facial.item_count,
+                                  g.cfg_hair_mode, g.cfg_hair_unlock_pct, g.cfg_hair_reapply_pct,
+                                  g.jason_facial.cost_label);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         log_line("patch_acquire_costs: SEH exception caught safely");
     }
@@ -1024,33 +1048,64 @@ static void unlock_salon_makeup_if_needed(uint32_t item_hash)
     LeaveCriticalSection(&g.cs);
 }
 
-static void unlock_salon_hair_if_needed(uint32_t item_hash)
+static void unlock_hair_category_if_needed(hair_category_t *hc, uint32_t item_hash)
 {
-    if (g.cfg_hair_mode != SALON_MODE_EARNED || item_hash == 0) return;
+    if (!hc || g.cfg_hair_mode != SALON_MODE_EARNED || item_hash == 0) return;
 
     EnterCriticalSection(&g.cs);
-    for (uint32_t i = 0; i < g.salon_hair_count; ++i) {
-        unlockable_item_t *it = &g.salon_hair[i];
+    for (uint32_t i = 0; i < hc->item_count; ++i) {
+        unlockable_item_t *it = &hc->items[i];
         if (it->hash == item_hash) {
             if (!it->owned) {
                 it->owned = 1;
                 update_unlockable_cost_seh(it, g.cfg_hair_mode,
                                            g.cfg_hair_unlock_pct, g.cfg_hair_reapply_pct);
-                rebuild_home_hair_list();
+                rebuild_hair_category_list(hc);
                 save_unlocked_file();
 
                 uint32_t old_p = scale_price(it->base_price, g.cfg_hair_unlock_pct);
                 uint32_t new_p = scale_price(it->base_price, g.cfg_hair_reapply_pct);
                 char buf[192];
                 snprintf(buf, sizeof(buf),
-                         "Unlocked Salon hair 0x%08X for Home Mirror (Salon price $%u -> $%u)",
-                         item_hash, old_p, new_p);
+                         "Unlocked %s 0x%08X for Home Mirror (Salon/Barber price $%u -> $%u)",
+                         hc->unlock_label ? hc->unlock_label : "hair", item_hash, old_p, new_p);
                 log_line(buf);
             }
             break;
         }
     }
     LeaveCriticalSection(&g.cs);
+}
+
+static void setup_hair_category(hair_category_t *hc, item_set_node_t *home_node, item_set_node_t *salon_node,
+                                const char *cost_label, const char *unlock_label, const char *log_name)
+{
+    memset(hc, 0, sizeof(*hc));
+    hc->cost_label   = cost_label;
+    hc->unlock_label = unlock_label;
+    if (!home_node || !salon_node || !home_node->entries || home_node->entry_count == 0 ||
+        g.cfg_hair_mode == SALON_MODE_OFF) {
+        return;
+    }
+
+    hc->home_node        = home_node;
+    hc->orig_children    = home_node->children;
+    hc->orig_child_count = home_node->child_count;
+    hc->orig_child_cap   = home_node->child_cap;
+    hc->orig_entries     = home_node->entries;
+    hc->orig_entry_count = home_node->entry_count;
+    hc->orig_entry_cap   = home_node->entry_cap;
+
+    collect_hair_category_recursive(hc, salon_node, 0);
+    rebuild_hair_category_list(hc);
+
+    char msg[224];
+    snprintf(msg, sizeof(msg),
+             "%s: %u active submenus (%u total categories, %u styles tracked)",
+             log_name,
+             (unsigned)(home_node->child_count ? home_node->child_count : 1),
+             (unsigned)hc->submenu_count, (unsigned)hc->item_count);
+    log_line(msg);
 }
 
 static int try_patch_catalog_and_costs_seh(void)
@@ -1065,11 +1120,15 @@ static int try_patch_catalog_and_costs_seh(void)
         uint16_t cat_count      = *(const uint16_t *)(mgr + 0x18);
         if (!catalogs || cat_count == 0 || cat_count > 4096) return 0;
 
-        item_set_node_t *home_makeup  = NULL;
-        item_set_node_t *home_hair    = NULL;
-        item_set_node_t *salon_mag    = NULL;
-        item_set_node_t *salon_styles = NULL;
-        item_set_node_t *salon_hair   = NULL;
+        item_set_node_t *home_makeup       = NULL;
+        item_set_node_t *home_hair         = NULL;
+        item_set_node_t *salon_mag         = NULL;
+        item_set_node_t *salon_styles      = NULL;
+        item_set_node_t *salon_hair        = NULL;
+        item_set_node_t *jason_home_hair   = NULL;
+        item_set_node_t *jason_home_facial = NULL;
+        item_set_node_t *barber_hair       = NULL;
+        item_set_node_t *barber_facial     = NULL;
 
         for (uint16_t c = 0; c < cat_count; ++c) {
             const uint8_t *cat = catalogs + (size_t)c * CATALOG_ENTRY_STRIDE;
@@ -1088,6 +1147,16 @@ static int try_patch_catalog_and_costs_seh(void)
                     if (!salon_mag)    salon_mag    = find_mag_node(roots[r], 0);
                     if (!salon_styles) salon_styles = find_node_by_hash(roots[r], SET_SALON_MAKEUP_STYLES, 0);
                     if (!salon_hair)   salon_hair   = find_node_by_hash(roots[r], SET_HAIR_STYLES, 0);
+                }
+            } else if (cat_hash == CATALOG_JASON_MIRROR) {
+                for (uint16_t r = 0; r < root_count; ++r) {
+                    if (!jason_home_hair)   jason_home_hair   = find_node_by_hash(roots[r], SET_HAIR_STYLES, 0);
+                    if (!jason_home_facial) jason_home_facial = find_node_by_hash(roots[r], SET_FACIAL_HAIR, 0);
+                }
+            } else if (cat_hash == CATALOG_BARBER) {
+                for (uint16_t r = 0; r < root_count; ++r) {
+                    if (!barber_hair)   barber_hair   = find_node_by_hash(roots[r], SET_HAIR_STYLES, 0);
+                    if (!barber_facial) barber_facial = find_node_by_hash(roots[r], SET_FACIAL_HAIR, 0);
                 }
             }
         }
@@ -1162,29 +1231,10 @@ static int try_patch_catalog_and_costs_seh(void)
             log_line(msg);
         }
 
-        /* Collect & patch Home Mirror Hair (Lucia; coloring stays Salon-exclusive) */
-        g.salon_hair_count   = 0;
-        g.hair_submenu_count = 0;
-        if (home_hair && salon_hair && home_hair->entries && home_hair->entry_count > 0 &&
-            g.cfg_hair_mode != SALON_MODE_OFF) {
-            g.home_hair_node        = home_hair;
-            g.orig_hair_children    = home_hair->children;
-            g.orig_hair_child_count = home_hair->child_count;
-            g.orig_hair_child_cap   = home_hair->child_cap;
-            g.orig_hair_entries     = home_hair->entries;
-            g.orig_hair_entry_count = home_hair->entry_count;
-            g.orig_hair_entry_cap   = home_hair->entry_cap;
-
-            collect_salon_hair_recursive(salon_hair, 0, g.orig_hair_entries, g.orig_hair_entry_count);
-            rebuild_home_hair_list();
-
-            char msg[224];
-            snprintf(msg, sizeof(msg),
-                     "Home Hair: %u active submenus (%u total Salon categories, %u salon hairstyles tracked)",
-                     (unsigned)(home_hair->child_count ? home_hair->child_count : 1),
-                     (unsigned)g.hair_submenu_count, (unsigned)g.salon_hair_count);
-            log_line(msg);
-        }
+        /* Collect & patch Home Mirror Hair & Facial Hair (Lucia & Jason; coloring stays Salon/Barber-exclusive) */
+        setup_hair_category(&g.lucia_hair,   home_hair,         salon_hair,    "Salon hair  ", "Salon hair",         "Lucia Home Hair");
+        setup_hair_category(&g.jason_hair,   jason_home_hair,   barber_hair,   "Barber hair ", "Barber hair",        "Jason Home Hair");
+        setup_hair_category(&g.jason_facial, jason_home_facial, barber_facial, "Barber beard", "Barber facial hair", "Jason Facial Hair");
 
         patch_acquire_costs_seh();
         ok = 1;
@@ -1391,6 +1441,19 @@ static uint8_t detour_exec_tx(void *inv_obj, void *tx_req)
     return g.orig_exec_tx ? g.orig_exec_tx(inv_obj, tx_req) : 0;
 }
 
+static void restore_hair_category(hair_category_t *hc)
+{
+    if (hc && hc->home_node) {
+        hc->home_node->children    = hc->orig_children;
+        hc->home_node->child_count = hc->orig_child_count;
+        hc->home_node->child_cap   = hc->orig_child_cap;
+        hc->home_node->entries     = hc->orig_entries;
+        hc->home_node->entry_count = hc->orig_entry_count;
+        hc->home_node->entry_cap   = hc->orig_entry_cap;
+        hc->home_node = NULL;
+    }
+}
+
 static void restore_all_seh(void)
 {
     __try {
@@ -1403,15 +1466,9 @@ static void restore_all_seh(void)
             g.home_makeup_node->entry_cap   = g.orig_home_entry_cap;
             g.home_makeup_node = NULL;
         }
-        if (g.home_hair_node) {
-            g.home_hair_node->children    = g.orig_hair_children;
-            g.home_hair_node->child_count = g.orig_hair_child_count;
-            g.home_hair_node->child_cap   = g.orig_hair_child_cap;
-            g.home_hair_node->entries     = g.orig_hair_entries;
-            g.home_hair_node->entry_count = g.orig_hair_entry_count;
-            g.home_hair_node->entry_cap   = g.orig_hair_entry_cap;
-            g.home_hair_node = NULL;
-        }
+        restore_hair_category(&g.lucia_hair);
+        restore_hair_category(&g.jason_hair);
+        restore_hair_category(&g.jason_facial);
         for (uint32_t i = 0; i < g.patched_cost_count; ++i) {
             cost_backup_t *b = &g.cost_backups[i];
             if (b->rec) {
@@ -1466,23 +1523,21 @@ static void detour_inv_get_guid(rage_native_ctx_t *ctx)
 
     if (g.orig_inv_get_guid) g.orig_inv_get_guid(ctx);
 
-    if (inv_id == INV_ID_LUCIA && ctx && ctx->ret && (*(const uint32_t *)ctx->ret) != 0) {
-        if (slot_hash == SLOT_MAKEUP_INV) {
-            unlock_salon_makeup_if_needed(item_hash);
-        } else if (slot_hash == SLOT_HAIR_INV) {
-            unlock_salon_hair_if_needed(item_hash);
+    if (ctx && ctx->ret && (*(const uint32_t *)ctx->ret) != 0) {
+        if (inv_id == INV_ID_LUCIA) {
+            if (slot_hash == SLOT_MAKEUP_INV) {
+                unlock_salon_makeup_if_needed(item_hash);
+            } else if (slot_hash == SLOT_HAIR_INV) {
+                unlock_hair_category_if_needed(&g.lucia_hair, item_hash);
+            }
+        } else if (inv_id == INV_ID_JASON) {
+            if (slot_hash == SLOT_HAIR_INV) {
+                unlock_hair_category_if_needed(&g.jason_hair, item_hash);
+            } else if (slot_hash != 0xE99F1E83u) {
+                unlock_hair_category_if_needed(&g.jason_facial, item_hash);
+            }
         }
     }
-}
-
-static int is_home_hair_item(uint32_t item_hash)
-{
-    if (item_hash == 0) return 0;
-    if (g.home_hair_node && is_in_entry_list(g.home_hair_buf, g.home_hair_node->entry_count, item_hash))
-        return 1;
-    if (g.orig_hair_entries && is_in_entry_list(g.orig_hair_entries, g.orig_hair_entry_count, item_hash))
-        return 1;
-    return 0;
 }
 
 static const char *detour_ctext_get(void *out_ctx, uint32_t label_hash, uint8_t flag)
@@ -1520,9 +1575,12 @@ static void detour_get_item_set_entries(rage_native_ctx_t *ctx)
     ensure_patched();
     if (ctx && ctx->args && ctx->arg_count >= 1) {
         uint32_t cat = (uint32_t)ctx->args[0];
-        if (cat == CATALOG_HOME_MIRROR || cat == CATALOG_SALON) {
+        uint32_t set = (ctx->arg_count >= 2) ? (uint32_t)ctx->args[1] : 0;
+        if (cat == CATALOG_HOME_MIRROR || cat == CATALOG_SALON ||
+            cat == CATALOG_JASON_MIRROR || cat == CATALOG_BARBER) {
             g.mirror_menu_until = GetTickCount64() + 2000ull;
-            if (cat == CATALOG_HOME_MIRROR && ctx->arg_count >= 2 && (uint32_t)ctx->args[1] == SET_HAIR_STYLES) {
+            if ((cat == CATALOG_HOME_MIRROR || cat == CATALOG_JASON_MIRROR) &&
+                (set == SET_HAIR_STYLES || set == SET_FACIAL_HAIR)) {
                 g.hair_menu_until = GetTickCount64() + 2000ull;
             }
         }
@@ -1568,7 +1626,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     if (host->target_image(host->ctx, &img) == VISE_OK)
         g.game_base = img.base_address;
 
-    log_line("home-makeup v1.2.0 init");
+    log_line("home-makeup v1.3.0 init");
     g.host = host;
 
     install_one(host, 0, "GET_ITEM_SET_ENTRIES", RVA_GET_ITEM_SET_ENTRIES, (void *)&detour_get_item_set_entries, (void **)&g.orig_set_entries,        EXP_PUSH3_SUB30);
@@ -1585,7 +1643,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 
     *info = (vise_plugin_info_v1){
         sizeof(*info), VISE_ABI_MAJOR, 6,
-        sview("Home Makeup & Hair"), sview("1.2.0"), sview("custom")
+        sview("Home Makeup & Hair"), sview("1.3.0"), sview("custom")
     };
     return VISE_OK;
 }
@@ -1595,7 +1653,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     if (!g.host || host != g.host) return;
     EnterCriticalSection(&g.cs);
     restore_all_seh();
-    log_line("home-makeup v1.2.0 shutdown");
+    log_line("home-makeup v1.3.0 shutdown");
     if (g.log_file) { fclose(g.log_file); g.log_file = NULL; }
     LeaveCriticalSection(&g.cs);
     DeleteCriticalSection(&g.cs);

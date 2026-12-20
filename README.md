@@ -2,7 +2,7 @@
 
 ![Home Makeup](assets/thumbnail.jpg)
 
-A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.2.1`) that improves Lucia's home mirror and sink freshening-up experience without custom menus or save edits.
+A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.2.1`) that improves Lucia's and Jason's home mirror and sink freshening-up experience without custom menus or save edits.
 
 ## Features
 
@@ -15,11 +15,12 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
    - **Balanced Salon Pricing (configurable):** Unowned Salon styles cost **300%** of their base price at salons to reflect buying the look for keeps; once owned, having a stylist reapply it at a salon drops to a **50%** convenience fee.
    - Configurable via auto-generated `plugins/home-makeup.ini` (`salon_styles = earned | all | off`, `salon_unlock_price_percent`, `salon_reapply_price_percent`).
 
-3. **Buy-Once, Keep-Forever Hairstyles at Home *(New in v1.2.0)***
-   - Buying any of Lucia's 86 Salon hairstyles at a salon permanently unlocks it for free in Lucia's Home Mirror **Hair** menu (using the same 300% unlock / 50% salon reapplication pricing in `earned` mode).
-   - Organizes unlocked hairstyles into native **Standard**, **Signature**, and (when magazine hairstyles are found/unlocked) **Magazine Styles** submenus, only showing submenus where you own at least one style.
-   - **Hair Coloring remains Salon-exclusive** with vanilla pricing.
-   - **Hair Length Note:** GTA VI's native hair-growth length check still applies at home — if Lucia's hair is currently too short for a long style, it stays locked with the hint **`Current hair is too short (visit a salon for extensions)`**.
+3. **Buy-Once, Keep-Forever Hairstyles & Facial Hair at Home *(v1.2.0+ / Jason added in v1.3.0)***
+   - **Lucia:** Buying any of Lucia's 86 Salon hairstyles at a salon permanently unlocks it for free in Lucia's Home Mirror **Hair** menu.
+   - **Jason *(New in v1.3.0)*:** Buying any of Jason's 65 Barber hairstyles or 39 Barber facial hair styles at a barber shop permanently unlocks them for free in Jason's Home Mirror **Hair** and **Facial Hair** menus (using the same 300% unlock / 50% reapplication pricing in `earned` mode).
+   - Organizes unlocked styles into dynamic native submenus matching the Salon/Barber layout, only showing submenus where you own at least one style.
+   - **Hair Coloring & Creative Styles remain Salon/Barber-exclusive** with vanilla pricing.
+   - **Hair Length Note:** GTA VI's native hair-growth length check still applies at home — if current hair is too short for a long style, it stays locked with the hint **`Current hair is too short (visit a salon for extensions)`**.
    - Configurable via `plugins/home-makeup.ini` (`hair_styles = earned | all | off`, `hair_unlock_price_percent`, `hair_reapply_price_percent`).
 
 4. **Sink "Freshen Up" Refreshes Makeup Instead of Removing It**
@@ -51,7 +52,7 @@ cmake -B build -DCMAKE_PREFIX_PATH="C:\path\to\vise-sdk"
 cmake --build build --config Release
 ```
 
-The compiled plugin is written to `build/out/Release/home-makeup.asi`.
+The compiled plugin is written to `build/out/Release/home-makeup-<version>.asi`.
 
 ## Credits
 
