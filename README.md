@@ -12,7 +12,7 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 
 2. **Buy-Once, Keep-Forever Salon Makeup Styles *(v1.1.0+)***
    - Buying any of the 54 Salon makeup styles at a salon permanently unlocks it for free in Lucia's Home Mirror (stored in `plugins/home-makeup-unlocked.txt` — your save files are never modified).
-   - **Balanced Salon Pricing (configurable):** Unowned Salon styles cost **300%** of their base price at salons to reflect buying the look for keeps; once owned, having a stylist reapply it at a salon drops to a **50%** convenience fee.
+   - **Balanced Salon Pricing:** Unowned Salon styles cost **300%** of their base price at salons to reflect buying the look for keeps; once owned, having a stylist reapply it at a salon drops to a **50%** convenience fee and displays **`(Owned)`** next to the style's title at the Salon/Barber *(New in v1.3.1)*.
    - Configurable via auto-generated `plugins/home-makeup.ini` (`salon_styles = earned | all | off`, `salon_unlock_price_percent`, `salon_reapply_price_percent`).
 
 3. **Buy-Once, Keep-Forever Hairstyles & Facial Hair at Home *(v1.2.0+ / Jason added in v1.3.0)***

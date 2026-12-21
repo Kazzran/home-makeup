@@ -1,4 +1,5 @@
 #include <vise.h>
+#include "item_names.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,7 +11,7 @@
 #include <string.h>
 
 /*
- * Home Makeup & Hair (.asi) v1.3.0
+ * Home Makeup & Hair (.asi) v1.3.1
  *
  * 1. Makeup at Home:
  *    - Converts Lucia's Home Mirror "Freshen Up -> Makeup" (catalog 0xF5244559,
@@ -290,6 +291,8 @@ static struct {
 
     volatile ULONGLONG block_fallback_until;
     volatile ULONGLONG mirror_menu_until;
+    volatile ULONGLONG salon_menu_until;
+    uint32_t           active_salon_cat;
 } g;
 
 static vise_str_view_t sview(const char *s)
@@ -372,7 +375,7 @@ static void load_or_create_config(void)
         FILE *wf = fopen(g.ini_path, "w");
         if (wf) {
             fprintf(wf,
-                    "; Home Makeup & Hair v1.3.0 configuration\n"
+                    "; Home Makeup & Hair v1.3.1 configuration\n"
                     ";\n"
                     "; salon_styles (Makeup):\n"
                     ";   earned - Buy a makeup style at any salon to unlock it permanently at home\n"
@@ -1540,12 +1543,77 @@ static void detour_inv_get_guid(rage_native_ctx_t *ctx)
     }
 }
 
+static const char *lookup_item_name(uint32_t item_hash)
+{
+    uint32_t lo = 0, hi = ITEM_NAMES_COUNT;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        uint32_t h = g_item_names[mid].hash;
+        if (h < item_hash) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo < ITEM_NAMES_COUNT && g_item_names[lo].hash == item_hash) {
+        return g_item_names[lo].name;
+    }
+    return NULL;
+}
+
+static int list_title_status(const unlockable_item_t *items, uint32_t count, const char *title)
+{
+    int match = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const char *nm = lookup_item_name(items[i].hash);
+        if (nm && strcmp(nm, title) == 0) {
+            if (items[i].owned) return 2;
+            match = 1;
+        }
+    }
+    return match;
+}
+
+static int classify_salon_title(const char *title)
+{
+    if (!title || !title[0]) return 0;
+    int best = 0;
+    if (g.active_salon_cat == CATALOG_SALON) {
+        if (g.cfg_makeup_mode == SALON_MODE_EARNED) {
+            int s = list_title_status(g.salon_makeup, g.salon_makeup_count, title);
+            if (s > best) best = s;
+        }
+        if (g.cfg_hair_mode == SALON_MODE_EARNED) {
+            int s = list_title_status(g.lucia_hair.items, g.lucia_hair.item_count, title);
+            if (s > best) best = s;
+        }
+    } else if (g.active_salon_cat == CATALOG_BARBER && g.cfg_hair_mode == SALON_MODE_EARNED) {
+        int s1 = list_title_status(g.jason_hair.items, g.jason_hair.item_count, title);
+        int s2 = list_title_status(g.jason_facial.items, g.jason_facial.item_count, title);
+        if (s1 > best) best = s1;
+        if (s2 > best) best = s2;
+    }
+    return best;
+}
+
 static const char *detour_ctext_get(void *out_ctx, uint32_t label_hash, uint8_t flag)
 {
     if (label_hash == LABEL_HAIR_TOO_SHORT) {
         return "Current hair is too short (visit a salon for extensions)";
     }
-    return g.orig_ctext_get ? g.orig_ctext_get(out_ctx, label_hash, flag) : NULL;
+    const char *res = g.orig_ctext_get ? g.orig_ctext_get(out_ctx, label_hash, flag) : NULL;
+    ULONGLONG now = GetTickCount64();
+    if (res && res[0] && now <= g.salon_menu_until && strlen(res) < 112) {
+        int st = classify_salon_title(res);
+        if (st > 0) {
+            g.salon_menu_until = now + 10000ull;
+            if (st == 2) {
+                static char s_owned_bufs[8][128];
+                static LONG s_owned_idx = 0;
+                LONG idx = InterlockedIncrement(&s_owned_idx) & 7;
+                snprintf(s_owned_bufs[idx], sizeof(s_owned_bufs[idx]), "%s (Owned)", res);
+                return s_owned_bufs[idx];
+            }
+        }
+    }
+    return res;
 }
 
 static void wrap_mag_unlock(rage_native_ctx_t *ctx, native_handler_fn orig)
@@ -1579,6 +1647,12 @@ static void detour_get_item_set_entries(rage_native_ctx_t *ctx)
         if (cat == CATALOG_HOME_MIRROR || cat == CATALOG_SALON ||
             cat == CATALOG_JASON_MIRROR || cat == CATALOG_BARBER) {
             g.mirror_menu_until = GetTickCount64() + 2000ull;
+            if (cat == CATALOG_SALON || cat == CATALOG_BARBER) {
+                g.salon_menu_until = GetTickCount64() + 10000ull;
+                g.active_salon_cat = cat;
+            } else {
+                g.salon_menu_until = 0;
+            }
             if ((cat == CATALOG_HOME_MIRROR || cat == CATALOG_JASON_MIRROR) &&
                 (set == SET_HAIR_STYLES || set == SET_FACIAL_HAIR)) {
                 g.hair_menu_until = GetTickCount64() + 2000ull;
@@ -1626,7 +1700,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     if (host->target_image(host->ctx, &img) == VISE_OK)
         g.game_base = img.base_address;
 
-    log_line("home-makeup v1.3.0 init");
+    log_line("home-makeup v1.3.1 init");
     g.host = host;
 
     install_one(host, 0, "GET_ITEM_SET_ENTRIES", RVA_GET_ITEM_SET_ENTRIES, (void *)&detour_get_item_set_entries, (void **)&g.orig_set_entries,        EXP_PUSH3_SUB30);
@@ -1643,7 +1717,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 
     *info = (vise_plugin_info_v1){
         sizeof(*info), VISE_ABI_MAJOR, 6,
-        sview("Home Makeup & Hair"), sview("1.3.0"), sview("custom")
+        sview("Home Makeup & Hair"), sview("1.3.1"), sview("custom")
     };
     return VISE_OK;
 }
@@ -1653,7 +1727,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     if (!g.host || host != g.host) return;
     EnterCriticalSection(&g.cs);
     restore_all_seh();
-    log_line("home-makeup v1.3.0 shutdown");
+    log_line("home-makeup v1.3.1 shutdown");
     if (g.log_file) { fclose(g.log_file); g.log_file = NULL; }
     LeaveCriticalSection(&g.cs);
     DeleteCriticalSection(&g.cs);
