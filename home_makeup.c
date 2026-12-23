@@ -95,7 +95,7 @@ typedef uint32_t (*get_perschar_time_fn)(uint32_t perschar_hash);
 typedef const char *(*ctext_get_fn)(void *out_ctx, uint32_t label_hash, uint8_t flag);
 typedef uint8_t    *(*itemdb_lookup_fn)(void *mgr, uint32_t item_hash);
 
-/* GTA VI Xbox Series 1.0.2.1 RVAs */
+/* Target RVAs */
 #define RVA_GET_ITEM_SET_ENTRIES    0x03E8DA00ull
 #define RVA_UNLOCK_IS_UNLOCKED      0x044CB870ull
 #define RVA_INV_GET_GUID            0x03E8A200ull
