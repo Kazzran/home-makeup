@@ -1,8 +1,8 @@
-# Home Makeup (VISE Plugin for GTA VI)
+# Home Makeup (VISE Plugin)
 
 ![Home Makeup](assets/thumbnail.jpg)
 
-A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.2.1`) that improves Lucia's and Jason's home mirror and sink freshening-up experience without custom menus or save edits.
+A lightweight, vanilla-feel **VISE `.asi` plugin** for VISE that improves Lucia's and Jason's home mirror and sink freshening-up experience without custom menus or save edits.
 
 ## Features
 
@@ -20,7 +20,7 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
    - **Jason *(New in v1.3.0)*:** Buying any of Jason's 65 Barber hairstyles or 39 Barber facial hair styles at a barber shop permanently unlocks them for free in Jason's Home Mirror **Hair** and **Facial Hair** menus (using the same 300% unlock / 50% reapplication pricing in `earned` mode).
    - Organizes unlocked styles into dynamic native submenus matching the Salon/Barber layout, only showing submenus where you own at least one style.
    - **Hair Coloring & Creative Styles remain Salon/Barber-exclusive** with vanilla pricing.
-   - **Hair Length Note:** GTA VI's native hair-growth length check still applies at home — if current hair is too short for a long style, it stays locked with the hint **`Current hair is too short (visit a salon for extensions)`**.
+   - **Hair Length Note:** The Game's native hair-growth length check still applies at home — if current hair is too short for a long style, it stays locked with the hint **`Current hair is too short (visit a salon for extensions)`**.
    - Configurable via `plugins/home-makeup.ini` (`hair_styles = earned | all | off`, `hair_unlock_price_percent`, `hair_reapply_price_percent`).
 
 4. **Sink "Freshen Up" Refreshes Makeup Instead of Removing It**
@@ -30,7 +30,6 @@ A lightweight, vanilla-feel **VISE `.asi` plugin** for GTA VI (Xbox Series `1.0.
 
 ## Requirements
 
-- **GTA VI** Xbox Series build `1.0.2.1` (e.g., via VODKA / LARP)
 - **VISE** `0.6.2+` (ABI `1.6`)
 
 ## Installation
