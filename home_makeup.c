@@ -11,7 +11,7 @@
 #include <string.h>
 
 /*
- * Home Makeup & Hair (.asi) v1.3.1
+ * Home Makeup & Hair (.asi) v1.3.2
  *
  * 1. Makeup at Home:
  *    - Converts Lucia's Home Mirror "Freshen Up -> Makeup" (catalog 0xF5244559,
@@ -375,7 +375,7 @@ static void load_or_create_config(void)
         FILE *wf = fopen(g.ini_path, "w");
         if (wf) {
             fprintf(wf,
-                    "; Home Makeup & Hair v1.3.1 configuration\n"
+                    "; Home Makeup & Hair v1.3.2 configuration\n"
                     ";\n"
                     "; salon_styles (Makeup):\n"
                     ";   earned - Buy a makeup style at any salon to unlock it permanently at home\n"
@@ -1495,14 +1495,29 @@ static int is_mag_makeup_item(uint32_t h)
     return 0;
 }
 
+static int is_all_mode_hair_item(uint32_t h)
+{
+    if (h == 0 || g.cfg_hair_mode != SALON_MODE_ALL) return 0;
+    for (uint32_t i = 0; i < g.lucia_hair.item_count; ++i) {
+        if (g.lucia_hair.items[i].hash == h) return 1;
+    }
+    for (uint32_t i = 0; i < g.jason_hair.item_count; ++i) {
+        if (g.jason_hair.items[i].hash == h) return 1;
+    }
+    for (uint32_t i = 0; i < g.jason_facial.item_count; ++i) {
+        if (g.jason_facial.items[i].hash == h) return 1;
+    }
+    return 0;
+}
+
 static void detour_unlock_passthrough(rage_native_ctx_t *ctx)
 {
     ensure_patched();
     if (g.orig_unlock) g.orig_unlock(ctx);
-    if (g.cfg_makeup_mode == SALON_MODE_ALL && GetTickCount64() <= g.mirror_menu_until &&
-        ctx && ctx->args && ctx->arg_count >= 1 && ctx->ret) {
+    if (GetTickCount64() <= g.mirror_menu_until && ctx && ctx->args && ctx->arg_count >= 1 && ctx->ret) {
         uint32_t h = (uint32_t)ctx->args[0];
-        if (is_mag_makeup_item(h)) {
+        if ((g.cfg_makeup_mode == SALON_MODE_ALL && is_mag_makeup_item(h)) ||
+            is_all_mode_hair_item(h)) {
             *(uint32_t *)ctx->ret = 1;
         }
     }
@@ -1619,10 +1634,10 @@ static const char *detour_ctext_get(void *out_ctx, uint32_t label_hash, uint8_t 
 static void wrap_mag_unlock(rage_native_ctx_t *ctx, native_handler_fn orig)
 {
     if (orig) orig(ctx);
-    if (g.cfg_makeup_mode == SALON_MODE_ALL && GetTickCount64() <= g.mirror_menu_until &&
-        ctx && ctx->args && ctx->arg_count >= 1 && ctx->ret) {
+    if (GetTickCount64() <= g.mirror_menu_until && ctx && ctx->args && ctx->arg_count >= 1 && ctx->ret) {
         uint32_t h = (uint32_t)ctx->args[0];
-        if (is_mag_makeup_item(h)) {
+        if ((g.cfg_makeup_mode == SALON_MODE_ALL && is_mag_makeup_item(h)) ||
+            is_all_mode_hair_item(h)) {
             *(uint32_t *)ctx->ret = 1;
         }
     }
@@ -1700,7 +1715,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     if (host->target_image(host->ctx, &img) == VISE_OK)
         g.game_base = img.base_address;
 
-    log_line("home-makeup v1.3.1 init");
+    log_line("home-makeup v1.3.2 init");
     g.host = host;
 
     install_one(host, 0, "GET_ITEM_SET_ENTRIES", RVA_GET_ITEM_SET_ENTRIES, (void *)&detour_get_item_set_entries, (void **)&g.orig_set_entries,        EXP_PUSH3_SUB30);
@@ -1717,7 +1732,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 
     *info = (vise_plugin_info_v1){
         sizeof(*info), VISE_ABI_MAJOR, 6,
-        sview("Home Makeup & Hair"), sview("1.3.1"), sview("custom")
+        sview("Home Makeup & Hair"), sview("1.3.2"), sview("custom")
     };
     return VISE_OK;
 }
@@ -1727,7 +1742,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     if (!g.host || host != g.host) return;
     EnterCriticalSection(&g.cs);
     restore_all_seh();
-    log_line("home-makeup v1.3.1 shutdown");
+    log_line("home-makeup v1.3.2 shutdown");
     if (g.log_file) { fclose(g.log_file); g.log_file = NULL; }
     LeaveCriticalSection(&g.cs);
     DeleteCriticalSection(&g.cs);
