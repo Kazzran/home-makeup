@@ -4,6 +4,8 @@
 
 A lightweight, vanilla-feel **VISE `.asi` plugin** for VISE that improves Lucia's and Jason's home mirror and sink freshening-up experience without custom menus or save edits.
 
+> **Status (v1.3.x):** As of `1.3.x`, I am no longer looking to add features to the mod and am leaving it as-is for the foreseeable future, as it accomplishes what I wanted out of it to begin with (and I want to get back to actually playing!). I will still respond to comments, but as of right now the mod runs and performs how I want it to. It is built for a near-vanilla setup and is not compatible with large shop-overhaul mods that hook the same VISE catalog/unlock functions (such as ExtendedShops or Leonida Outfitters). Feel free to fork or download the codebase and tinker with it yourself under the MIT license. Thank you to everyone who has downloaded and rated the mod! :)
+
 ## Features
 
 1. **Collected Makeup Magazines at Home (Native Submenu)**
